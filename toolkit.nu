@@ -489,6 +489,9 @@ def check-candidate [job: record]: nothing -> nothing {
     let locked = $packages | where $it in (locked-crates)
     if ($locked | is-not-empty) { cargo-lock ...$locked }
     if ($packages | is-not-empty) { check --fix ...$packages }
+    # A nixtamal that moved may read a newer schema: bring the manifest and lock to it with the candidate's own.
+    load-shell
+    ^nixtamal upgrade --quiet
 }
 
 # The packages a job's candidate must build: the package itself, or for an update the package its input feeds, and
@@ -528,8 +531,23 @@ def apply-changes [revision: string, base: string]: nothing -> nothing {
             ^jj file show --revision $revision $path | save --force --raw $path
         }
     }
-    let before = ^jj file show --revision $base nix/tamal/lock.json | from json | get i
-    let after = ^jj file show --revision $revision nix/tamal/lock.json | from json | get i
+    let schema = $revision | lock-at | get v
+    # When `revision` moved the schema (a nixtamal update), bring the working copy's manifest and lock to it first, and
+    # compare against `base` in that schema too, so only the inputs `revision` changed count as changed.
+    let before = if ($base | lock-at | get v) == $schema {
+        $base | lock-at | get i
+    } else {
+        let nixtamal = nixtamal-at $revision
+        ^$nixtamal upgrade --quiet $"--directory=($root)/nix/tamal"
+        let upgraded = mktemp --directory
+        ^jj file show --revision $base nix/tamal/lock.json | save --raw $"($upgraded)/lock.json"
+        ^jj file show --revision $base nix/tamal/manifest.kdl | save --raw $"($upgraded)/manifest.kdl"
+        ^$nixtamal upgrade --quiet $"--directory=($upgraded)"
+        let lock = open $"($upgraded)/lock.json" | get i
+        rm --recursive $upgraded
+        $lock
+    }
+    let after = $revision | lock-at | get i
     let manifest = ^jj file show --revision $revision nix/tamal/manifest.kdl
     for input in ($after | columns | where {|input| ($before | get --optional $input) != ($after | get $input) }) {
         replace-block $input ($manifest | input-block $input)
@@ -538,6 +556,17 @@ def apply-changes [revision: string, base: string]: nothing -> nothing {
     }
     load-shell
     ^nixtamal lock --no-tui
+}
+
+def lock-at []: string -> record {
+    ^jj file show --revision $in nix/tamal/lock.json | from json
+}
+
+# The nixtamal binary `revision` pins, built from that revision's tree.
+def nixtamal-at [revision: string]: nothing -> string {
+    let tree = $"builtins.fetchGit {url = \"($root)\"; rev = \"(commit-of $revision)\";}"
+    let bin = ^nix build --no-link --print-out-paths --impure --expr $"\(import \(($tree)\) {}\).nixtamal.bin" | lines | last
+    $"($bin)/bin/nixtamal"
 }
 
 # Land a verified release or update candidate on the latest `main` as one commit, then tag it.
