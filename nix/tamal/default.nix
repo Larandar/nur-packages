@@ -27,7 +27,7 @@ OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 }:
 
 let lock = builtins.fromJSON (builtins.readFile ./lock.json); in
-assert (lock.v == "1.5.0");
+assert (lock.v == "2.0.1");
 let
 	isNonemptyString = x: builtins.isString x && x != "";
 
@@ -93,7 +93,7 @@ let
 			let
 				args = {
 					inherit url ref;
-					rev = kind.lr;
+					rev = kind.rv;
 					submodules = kind.sm;
 					shallow = true;
 				}
@@ -125,9 +125,27 @@ let
 		else
 			builtin-to-input "bootstrap-nixpkgs-for-nixtamal" (
 				if builtins.isString bootstrap-nixpkgs-lock-name then
-					lock.i.${bootstrap-nixpkgs-lock-name}
+					if lock.i ? ${bootstrap-nixpkgs-lock-name} then
+						lock.i.${bootstrap-nixpkgs-lock-name}
+					else
+						throw "Input 「${bootstrap-nixpkgs-lock-name}」 missing from the lock.json, so Nixtamal is not bootstrapable; lock if you forgot or look for typos."
+				else if lock.i ? nixpkgs-nixtamal then
+					lock.i.nixpkgs-nixtamal
+				else if lock.i ? nixpkgs then
+					lock.i.nixpkgs
 				else
-					lock.i.nixpkgs-nixtamal or lock.i.nixpkgs
+					let np = builtins.tryEval <nixpkgs>; in
+					if np.success && builtins.isPath np.value then
+						builtins.warn
+							"Using system-dependent <nixpkgs>; this is more than likely ‘safe’ for Nixtamal’s bootstrapping, but technically not reproducible"
+							np.value
+					else
+						throw (builtins.concatStringsSep "\n" [
+							"No Nixtamal bootstrapping Nixpkgs to choose from. Pick from:"
+							"❶ Set one of Nixtamal’s import arguments `bootstrap-nixpkgs-lock-name` or `bootstrap-nixpkgs`"
+							"❷ Locking an input named `nixpkgs-nixtamal` or `nixpkgs` in the manifest.kdl"
+							"❸ Setting $NIX_PATH so `<nixpkgs>` can be used (less reproducible, doesn’t work in pure eval mode)"
+						])
 			);
 
 	pkgs =
@@ -139,7 +157,6 @@ let
 			};
 
 	inherit (pkgs) lib;
-
 
 	fetch-url = { input-name, name, kind, hash }:
 		pkgs.fetchurl (
@@ -165,7 +182,7 @@ let
 					{ urls = [ kind.ur ] ++ kind.ms; }
 				else
 					{ url = kind.ur; }
-			   )
+				)
 			// lib.optionalAttrs (isNonemptyString name) { inherit name; }
 			// lib.optionalAttrs (isNonemptyString kind.ex) { extension = kind.ex; }
 		);
@@ -179,7 +196,7 @@ let
 			"Upstream pkgs.fetchgit doesn’t yet support mirrors for 「${input-name}」"
 			pkgs.fetchgit ({
 				url = kind.rp;
-				rev = kind.lr;
+				rev = kind.rv;
 				fetchSubmodules = kind.sm;
 				fetchLFS = kind.lf;
 				deepClone = false;
