@@ -33,3 +33,33 @@ export def settle [branch: string, target: string, commit: string]: nothing -> n
         ^gh pr close $number --comment $"Landed on `($target)` as ($commit)." | ignore
     }
 }
+
+# Open a draft pull request from the pushed `branch` into `target`, titled `WIP: <title>`, or bring the open one back
+# to draft with that title and `body`. Returns the pull request's number.
+export def open-wip [branch: string, target: string, title: string, body: string]: nothing -> int {
+    let existing = open-pulls $branch $target
+    if ($existing | is-empty) {
+        let created = ^gh pr create --draft --head $branch --base $target --title $"WIP: ($title)" --body $body | complete
+        if $created.exit_code != 0 {
+            error make {msg: $"Failed to create the WIP pull request for ($branch): ($created.stderr | str trim)"}
+        }
+        open-pulls $branch $target | last
+    } else {
+        let number = $existing | last
+        ^gh pr edit $number --title $"WIP: ($title)" --body $body | ignore
+        # Already a draft is not an error worth stopping for.
+        ^gh pr ready $number --undo | complete | ignore
+        $number
+    }
+}
+
+# Mark pull request `number` ready for review and drop the `WIP: ` its title carries.
+export def mark-ready [number: int, title: string]: nothing -> nothing {
+    ^gh pr edit $number --title $title | ignore
+    ^gh pr ready $number | ignore
+}
+
+# Whether `branch` has an open pull request into `target` that is ready for review, not a draft.
+export def has-ready [branch: string, target: string]: nothing -> bool {
+    ^gh pr list --head $branch --base $target --state open --json isDraft | from json | any {|pull| not $pull.isDraft }
+}

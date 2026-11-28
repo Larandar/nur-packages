@@ -271,6 +271,219 @@ export def verify [
     }
 }
 
+# Repair a candidate `verify` failed on. First, automatically: drop what the failure names as no longer applying (a
+# patch whose hunks fail, an ast-grep rule that matches nothing) and verify again, landing or advancing it as any
+# green candidate. If that is not enough, push the candidate as `repair/<kind>/<name>` with a draft `WIP:` pull
+# request carrying the failure and have Copilot propose a patch on it, verified locally: when it passes, the pull
+# request leaves draft and drops its `WIP:` for review; otherwise it stays a WIP. Either way the outcome is a warning,
+# not a failure: the pull request is what asks for attention. A repair pull request already ready for review is left
+# alone: it waits for review, not for another patch.
+@example "CI's run after a failed verify" { toolkit repair --publish ci/update/nu-plugin-mongo verify.log }
+export def repair [
+  candidate: string # The failed candidate branch `ci/<kind>/<name>`
+  log: path # The failed verify run's output
+  --publish # Land the automatic repair, push Copilot's and keep its pull request current
+]: nothing -> nothing {
+    cd $root
+    let job = $candidate | parse 'ci/{kind}/{name}' | first
+    let output = open --raw $log | ansi strip
+    let failure = $output | lines | last 300 | str join "\n"
+    # `verify` deletes the candidate's bookmark when it passes; every attempt starts again from this commit.
+    let original = commit-of $candidate
+
+    ^jj new $original
+    let dropped = drop-stale $job $output
+    let tried = if ($dropped | is-empty) {
+        ^jj abandon @
+        null
+    } else {
+        let message = ^jj log --no-graph --revisions $original --template description | str trim
+        ^jj describe --message $"($message)\n\nDropped as no longer applying: ($dropped | str join ', ')."
+        ^jj bookmark set $candidate --revision @ --allow-backwards
+        ^jj new main
+        let result = try {
+            verify --publish=$publish $candidate
+            null
+        } catch {|err| $err.msg }
+        if $result == null {
+            print $"($candidate): dropping ($dropped | str join ', ') repaired it."
+            return
+        }
+        ^jj new main
+        $"Dropping ($dropped | each {|file| $"`($file)`" } | str join ', ') was tried first, and verify still failed: ($result)"
+    }
+
+    let publish = publishing $publish
+    let branch = $"repair/($job.kind)/($job.name)"
+    let target = if $job.kind == nightly and (has-bookmark $"($job.name)/nightly") { $"($job.name)/nightly" } else { "main" }
+    let subject = ^jj log --no-graph --revisions $original --template 'description.first_line()' | str trim
+    let title = $"($subject): repair"
+    if $publish and (github has-ready $branch $target) {
+        print $"($branch): a repair is already ready for review; leaving it."
+        return
+    }
+    let status = [$tried "Copilot is proposing a patch."] | compact | str join " "
+    if $publish { ^git push --force origin $"($original):refs/heads/($branch)" }
+    let number = if $publish { github open-wip $branch $target $title (repair-body $candidate $failure $status) }
+
+    ^jj new $original
+    propose-patch $job $candidate $failure $tried
+    if (^jj diff --summary | str trim) == "" {
+        if $publish { ^gh pr edit $number --body (repair-body $candidate $failure ([$tried "Copilot proposed no patch."] | compact | str join " ")) | ignore }
+        ^jj abandon @
+        ^jj new main
+        warn $"($candidate): no patch passes verify; the WIP pull request waits for one."
+        return
+    }
+    ^jj describe --message $"($title)\n\nProposed by Copilot after verify failed on ($candidate)."
+    let patched = commit-of @
+    if $publish { ^git push --force origin $"($patched):refs/heads/($branch)" }
+    let result = verify-patched $candidate $patched
+    if $result == null {
+        if $publish {
+            ^gh pr edit $number --body (repair-body $candidate $failure "Copilot's patch passes verify; review it.") | ignore
+            github mark-ready $number $title
+        }
+        print $"($branch): Copilot's patch passes verify."
+    } else {
+        if $publish {
+            ^gh pr edit $number --body (repair-body $candidate $failure $"Copilot's patch still fails verify: ($result)") | ignore
+        }
+        warn $"($candidate): Copilot's patch still fails verify: ($result)"
+    }
+}
+
+# Verify `patched` as `candidate` here, publishing nothing: landing is still the reviewer's call. Null when it passes,
+# otherwise why it did not.
+def verify-patched [candidate: string, patched: string]: nothing -> any {
+    ^jj bookmark set $candidate --revision $patched --allow-backwards
+    ^jj new main
+    try {
+        with-env {GH_TOKEN: ""} { verify $candidate }
+        null
+    } catch {|err| $err.msg }
+}
+
+# Delete from the working copy what `output` names as no longer applying to a package `job` builds: a patch under
+# its `patches/` whose hunks fail or are already applied, with the lines of its Nix files that name it, and an
+# ast-grep rule under its `rules/` that matched nothing. Returns the deleted files.
+def drop-stale [job: record, output: string]: nothing -> list<string> {
+    let packages = affected $job | where {|package| ($"($root)/pkgs/($package)" | path exists) }
+    let lines = $output | lines
+    let rules = $lines | parse --regex 'ast-grep rule (?<file>[^ ]+\.yml) matched nothing' | get file | uniq
+    let patches = stale-patches $lines
+    let found = $packages | each {|package|
+        let dir = $"pkgs/($package)"
+        let rule_files = $rules | each {|file| $"($dir)/rules/($file)" } | where {|file| ($"($root)/($file)" | path exists) }
+        let patch_files = $patches | each {|name| glob $"($root)/($dir)/**/patches/($name)" } | flatten
+        | each {|file| $file | path relative-to $root }
+        {dir: $dir, rules: $rule_files, patches: $patch_files}
+    }
+    for package in $found {
+        for file in $package.rules {
+            rm $"($root)/($file)"
+            let rules_dir = $"($root)/($file | path dirname)"
+            if (ls $rules_dir | is-empty) { rm $rules_dir }
+        }
+        for file in $package.patches {
+            rm $"($root)/($file)"
+            let name = $file | path basename
+            mut options = []
+            for nix in (glob $"($root)/($package.dir)/**/*.nix") {
+                let before = open --raw $nix | lines
+                let named = $before | where {|line| $line | str contains $"patches/($name)" }
+                # An opt-in patch (`<option> = ./patches/<name>;`) is also named where callers enable it.
+                $options = $options ++ ($named | parse --regex '^\s*(?<option>[\w-]+)\s*=' | get option)
+                if ($named | is-not-empty) {
+                    $before | where {|line| $line not-in $named } | str join "\n" | $"($in)\n" | save --force --raw $nix
+                }
+            }
+            for option in ($options | uniq) {
+                for nix in (glob $"($root)/**/*.nix" --exclude [**/.jj/** **/.git/**]) {
+                    let before = open --raw $nix
+                    let after = $before | str replace --all --regex ('\s*"' + $option + '"(?=[^\n]*\])') ""
+                    | str replace --all --regex 'enabledPatches = \[\s*\];' "enabledPatches = [];"
+                    if $after != $before { $after | save --force --raw $nix }
+                }
+            }
+        }
+    }
+    $found | each {|package| $package.rules ++ $package.patches } | flatten
+}
+
+# The patches a build log shows failing to apply: `applying patch /nix/store/<hash>-<name>` followed, before the next
+# patch, by a failed hunk, a missing file, or a patch already applied.
+def stale-patches [lines: list<string>]: nothing -> list<string> {
+    $lines | reduce --fold {current: null, stale: []} {|line, state|
+        let applying = $line | parse --regex 'applying patch /nix/store/[0-9a-z]{32}-(?<name>\S+)'
+        if ($applying | is-not-empty) {
+            $state | upsert current ($applying | first | get name)
+        } else if $state.current != null and ($line =~ 'FAILED|can.t find file to patch|Reversed \(or previously applied\) patch detected') {
+            $state | upsert stale ($state.stale | append $state.current)
+        } else {
+            $state
+        }
+    } | get stale | uniq
+}
+
+# A warning: an annotation on a GitHub Actions run, standard error elsewhere.
+def warn [message: string]: nothing -> nothing {
+    if ($env.GITHUB_ACTIONS? | default "") == "true" {
+        print $"::warning title=repair::($message | str replace --all "%" "%25" | str replace --all "\n" "%0A")"
+    } else {
+        print --stderr $"Warning: ($message)"
+    }
+}
+
+def repair-body [candidate: string, failure: string, status: string]: nothing -> string {
+    [
+        $"`toolkit verify` failed on `($candidate)`. ($status)"
+        ""
+        "<details><summary>Verify output (last 300 lines)</summary>"
+        ""
+        "```"
+        ($failure | str substring 0..60000)
+        "```"
+        "</details>"
+    ] | str join "\n"
+}
+
+# Have the Copilot CLI edit the working copy to repair `job`, given the failure. It gets the repository's own
+# commands and no GitHub token beyond its Copilot one, so it can build and edit but not push.
+def propose-patch [job: record, candidate: string, failure: string, tried: any]: nothing -> nothing {
+    if ($env.COPILOT_GITHUB_TOKEN? | default "" | str trim) == "" {
+        warn "COPILOT_GITHUB_TOKEN is not set: no patch proposed."
+        return
+    }
+    let packages = affected $job | str join " "
+    let prompt = [
+        $"This is the nur-packages repository. Its CI candidate `($candidate)` failed `toolkit verify`."
+        "Read AGENTS.md first and follow it. Propose the smallest patch that makes the candidate build."
+        "Edit only files under pkgs/, or the manifest block of the affected input in nix/tamal/manifest.kdl."
+        "Never edit nix/tamal/lock.json, nix/tamal/default.nix or darcs_context/: nixtamal rewrites them."
+        "A Nushell plugin's ast-grep rule that matches nothing means upstream made the change: delete the rule."
+        "A patch that no longer applies is rebased on the new upstream source, or deleted if upstream has it."
+        $"Rebuild with: nu --no-config-file -c 'overlay use --prefix toolkit.nu; toolkit check --fix ($packages)'"
+        "Do not commit, push or open pull requests; leave the changes in the working tree."
+        ...(if $tried != null { ["" $tried] } else { [] })
+        ""
+        "The failure:"
+        "```"
+        $failure
+        "```"
+    ] | str join "\n"
+    let tools = [
+        write "shell(nix:*)" "shell(nu:*)" "shell(ast-grep:*)" "shell(jj diff:*)" "shell(jj status)"
+        "shell(cat:*)" "shell(ls:*)" "shell(grep:*)" "shell(find:*)" "shell(diff:*)" "shell(patch:*)"
+    ] | each {|tool| [--allow-tool $tool] } | flatten
+    let ran = do {
+        hide-env --ignore-errors GH_TOKEN GITHUB_TOKEN
+        ^timeout 45m copilot -p $prompt -s ...$tools | complete
+    }
+    print $ran.stdout
+    if $ran.exit_code != 0 { warn $"copilot exited ($ran.exit_code): ($ran.stderr | str trim)" }
+}
+
 def check-candidate [job: record]: nothing -> nothing {
     let packages = affected $job
     let locked = $packages | where $it in (locked-crates)

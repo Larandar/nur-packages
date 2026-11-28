@@ -67,9 +67,39 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      - name: "Verify ${{ matrix.candidate }}"
+      - id: verify
+        name: "Verify ${{ matrix.candidate }}"
+        # A failure hands the candidate to the repair below, which warns rather than fails: its WIP pull request is
+        # what asks for attention.
+        continue-on-error: true
         env:
           CANDIDATE: ${{ matrix.candidate }}
         run: |
+          set -o pipefail
           # shellcheck disable=SC2016
-          nu --no-config-file -c 'overlay use --prefix toolkit.nu; toolkit verify --publish $env.CANDIDATE'
+          nu --no-config-file -c 'overlay use --prefix toolkit.nu; toolkit verify --publish $env.CANDIDATE' 2>&1 \
+            | tee "$RUNNER_TEMP/verify.log"
+      # A failed candidate becomes a draft `WIP:` pull request from `repair/<kind>/<name>`; Copilot proposes a patch
+      # on it, and when the patched candidate verifies, the pull request leaves draft and drops its `WIP:`.
+      - if: steps.verify.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: steps.verify.outcome == 'failure'
+        continue-on-error: true
+        name: "Install the Copilot CLI"
+        run: npm install --global @github/copilot
+      - if: steps.verify.outcome == 'failure'
+        continue-on-error: true
+        name: "Repair ${{ matrix.candidate }}"
+        timeout-minutes: 120
+        env:
+          CANDIDATE: ${{ matrix.candidate }}
+          VERIFY_LOG: ${{ runner.temp }}/verify.log
+          # A fine-grained token of the account whose Copilot proposes the patch, with the Copilot Requests
+          # permission. Without it the WIP pull request still opens, with no patch proposed.
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          # shellcheck disable=SC2016
+          nu --no-config-file -c 'overlay use --prefix toolkit.nu; toolkit repair --publish $env.CANDIDATE $env.VERIFY_LOG'
