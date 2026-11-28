@@ -31,10 +31,7 @@ in {
   overlays = import ./overlays;
   default.devShell = pkgs.mkShell {
     packages = [
-      (nixtamal.override {
-        enabledPatches = ["shell"];
-        packages = [pkgs.nushell];
-      }).bin
+      (nixtamal.override {packages = [pkgs.nushell];}).bin
       # `nix/fresh.nu` reads tags with `git ls-remote`.
       pkgs.git
       # Syntax-aware conflict resolution: `jj resolve --tool mergiraf`.

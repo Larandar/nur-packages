@@ -13,5 +13,4 @@ callPackage ../nushell-plugins/builder.nix {
   license = "mit";
   buildInputs = [openssl];
   lockFile = ./Cargo.lock;
-  rules = ./rules;
 }

@@ -15,7 +15,8 @@
   license,
   buildInputs ? [],
   lockFile,
-  rules,
+  # The plugin's `rules/`, when a Nushell release forced source changes on it; absent once its last rule is dropped.
+  rules ? null,
 }: let
   # Versioned by what it is, not when: the crate's version and the Nushell it compiles for. The latest commit
   # that still compiles under that pair carries it.
@@ -29,7 +30,7 @@
     } ''
       cp -r ${src} $out
       chmod -R u+w $out
-      nu --no-config-file ${./apply.nu} $out ${nushell.version} ${rules}
+      nu --no-config-file ${./apply.nu} $out ${nushell.version} ${if rules == null || !builtins.pathExists rules then "$TMPDIR/no-rules" else rules}
       cp ${lockFile} $out/Cargo.lock
     '';
 in

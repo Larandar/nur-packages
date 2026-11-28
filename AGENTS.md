@@ -115,13 +115,12 @@ does so whenever the pin moves, as for the Nushell plugins.
 
 Optional patches live in `pkgs/<package>/patches/` and are opt-in through the
 package's `enabledPatches` argument; evaluating the package without them prints
-the ones available. `nixtamal`'s `shell` patch (`fresh-cmd shell="nu"`) comes
-from midgard-flakes, rebased onto the pinned `next`. When a refresh moves
-`next`, rebuild with the patch and rebase it if it no longer applies.
+the ones available.
 
-`nixtamal`'s `packages` argument puts tools first on the runner's PATH, ahead
-of its prefetchers and the caller's PATH, such as `[nushell]`.
-`default.devShell` enables the `shell` patch with `packages = [nushell]`.
+`nixtamal` carries no patch: it builds upstream's `next` as is. Its `packages`
+argument puts tools first on the runner's PATH, ahead of its prefetchers and
+the caller's PATH; `default.devShell` sets `packages = [nushell]`, which the
+`fresh-cmd` pipelines run.
 
 ## CI
 
