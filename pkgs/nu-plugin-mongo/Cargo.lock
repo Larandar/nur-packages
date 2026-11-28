@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "nu_plugin_mongo"
-version = "0.1.14"
+version = "0.1.17"
 dependencies = [
  "bson",
  "chrono",
