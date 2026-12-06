@@ -30,7 +30,11 @@
     } ''
       cp -r ${src} $out
       chmod -R u+w $out
-      nu --no-config-file ${./apply.nu} $out ${nushell.version} ${if rules == null || !builtins.pathExists rules then "$TMPDIR/no-rules" else rules}
+      nu --no-config-file ${./apply.nu} $out ${nushell.version} ${
+        if rules == null || !builtins.pathExists rules
+        then "$TMPDIR/no-rules"
+        else rules
+      }
       cp ${lockFile} $out/Cargo.lock
     '';
 in

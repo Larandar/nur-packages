@@ -2,7 +2,7 @@
   mocks = map (tool:
     pkgs.writeShellScriptBin tool ''
       exec ${pkgs.lib.getExe pkgs.nushell} --no-config-file ${./fixtures/workflow/mock.nu} ${tool} "$@"
-    '') [ "nix" "nixtamal" "iets" "gh" "git" ];
+    '') ["nix" "nixtamal" "iets" "gh" "git"];
 in
   pkgs.runCommand "workflow-test" {
     nativeBuildInputs = mocks ++ [pkgs.git pkgs.jujutsu pkgs.nushell];
