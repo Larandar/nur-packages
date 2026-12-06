@@ -26,6 +26,20 @@ def "main release" [
   print (newest-tag $repository --stamped=$stamped)
 }
 
+# Print the highest `X.Y.Z` tag of a darcs repository. darcs caches a remote's inventories in the working
+# directory, so it lists the tags from a temporary one.
+def "main darcs-tag" [repository: string]: nothing -> nothing {
+  let release = '^(\d+\.\d+\.\d+)$'
+  let scratch = mktemp --directory --tmpdir fresh-darcs.XXXXXX
+  let tags = try {
+    do { cd $scratch; ^darcs show tags $"--repo=($repository)" | lines }
+  } catch {|err| rm --recursive --force $scratch; error make {msg: $err.msg} }
+  rm --recursive --force $scratch
+  let releases = $tags | where $it =~ $release
+  if ($releases | is-empty) { error make {msg: $"($repository) has no release tag"} }
+  print ($releases | sort-by { split row '.' | each { into int } } | last)
+}
+
 # Print the version of `crate` locked in the `Cargo.lock` of the source nixtamal input `input` is pinned to.
 # Run after that input locks: a companion input follows whatever release or branch head it holds.
 def "main locked-dep" [

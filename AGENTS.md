@@ -21,7 +21,7 @@ revision or hash of an external source: nixpkgs, a package `src`, a patch.
 | Input | Stability level | `fresh-cmd` source |
 | --- | --- | --- |
 | `nixpkgs` | `nixpkgs-unstable` channel release | `https://channels.nixos.org/nixpkgs-unstable` redirect |
-| `nixtamal` | darcs `next` head | `https://darcs.toastal.in.th/nixtamal/next/_darcs/weak_hash` |
+| `nixtamal` | newest `X.Y.Z` darcs tag on `next` | `nix/fresh.nu darcs-tag https://darcs.toastal.in.th/nixtamal/next/` |
 | `iets` | newest `X.Y.Z` release tag | `nix/fresh.nu release https://github.com/numtide/iets` |
 
 An input named `<pkg>-*` is a companion of `<pkg>`, such as `celld-rusty-v8`:
@@ -117,10 +117,15 @@ Optional patches live in `pkgs/<package>/patches/` and are opt-in through the
 package's `enabledPatches` argument; evaluating the package without them prints
 the ones available.
 
-`nixtamal` carries no patch: it builds upstream's `next` as is. Its `packages`
-argument puts tools first on the runner's PATH, ahead of its prefetchers and
-the caller's PATH; `default.devShell` sets `packages = [nushell]`, which the
-`fresh-cmd` pipelines run.
+`nixtamal` carries no patch: it builds upstream's newest tag as is. It follows
+tags, not the head of `next`, because upstream amends patches there: a pinned
+context naming an amended patch can no longer be cloned, and the devShell that
+would refresh the pin cannot build. Its `packages` argument puts tools first on
+the runner's PATH, ahead of its prefetchers and the caller's PATH;
+`default.devShell` sets `packages = [nushell darcs nix-prefetch-darcs]`:
+Nushell runs the `fresh-cmd` pipelines, darcs lists the tags, and the
+`nix-prefetch-darcs` built in `default.nix` replaces nixpkgs' one, which cannot
+prefetch a tag.
 
 ## CI
 

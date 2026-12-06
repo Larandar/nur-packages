@@ -1,4 +1,4 @@
-# Upstream's darcs `next`, with runner tools: `nixtamal.override {packages = [nushell];}`.
+# Upstream's newest darcs tag on `next`, with runner tools: `nixtamal.override {packages = [nushell darcs];}`.
 {
   lib,
   mkShell,
@@ -15,9 +15,7 @@
   package = nixtamal.overrideAttrs (finalAttrs: prev:
     {
       # Forced only when the derivation is used, so `.override` on the default stays quiet.
-      version = let
-        darcs = builtins.elemAt (lib.importJSON ../../nix/tamal/lock.json).i.nixtamal.kd 1;
-      in "2.3.0-unstable-${builtins.substring 0 10 darcs.dt}";
+      version = (lib.importJSON ../../nix/tamal/lock.json).i.nixtamal.fv;
 
       inherit src;
 

@@ -14,11 +14,13 @@ inputs {
 		}
 	}
 	nixtamal {
+		// A tag, not the head: `next` amends patches, which strands a pinned context.
 		darcs {
 			repository "https://darcs.toastal.in.th/nixtamal/next/"
+			tag "{{fresh_value}}"
 		}
 		fresh-cmd {
-			$ curl -Ls "https://darcs.toastal.in.th/nixtamal/next/_darcs/weak_hash"
+			$ nu "--no-config-file" "nix/fresh.nu" darcs-tag "https://darcs.toastal.in.th/nixtamal/next/"
 		}
 	}
 	engram {

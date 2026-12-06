@@ -21,6 +21,16 @@
       src = inputs.${input};
       version = pkgs.lib.removePrefix "v" (pkgs.lib.importJSON ./nix/tamal/lock.json).i.${input}.fv;
     };
+  # nixpkgs' nix-prefetch-darcs passes its clone flags to darcs as one quoted argument, so a `--tag` or
+  # `--context` prefetch fails; nixtamal's `packages` come before its own prefetchers on the runner's PATH.
+  nix-prefetch-darcs = pkgs.nix-prefetch-darcs.overrideAttrs (prev: {
+    postFixup =
+      (prev.postFixup or "")
+      + ''
+        substituteInPlace $out/bin/.nix-prefetch-darcs-wrapped \
+          --replace-fail 'darcs clone "$clone_args"' 'darcs clone $clone_args'
+      '';
+  });
   nixtamal = pkgs.callPackage ./pkgs/nixtamal {
     inherit (pkgs) nixtamal;
     src = inputs.nixtamal;
@@ -31,7 +41,8 @@ in {
   overlays = import ./overlays;
   default.devShell = pkgs.mkShell {
     packages = [
-      (nixtamal.override {packages = [pkgs.nushell];}).bin
+      # nushell runs the `fresh-cmd` pipelines; darcs lists nixtamal's tags.
+      (nixtamal.override {packages = [pkgs.nushell pkgs.darcs nix-prefetch-darcs];}).bin
       # `nix/fresh.nu` reads tags with `git ls-remote`.
       pkgs.git
       # Syntax-aware conflict resolution: `jj resolve --tool mergiraf`.
