@@ -10,6 +10,7 @@
   jq,
   cmake,
   perl,
+  aws-lc,
   dbus,
   glib-networking,
   libayatana-appindicator,
@@ -55,6 +56,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
   ];
 
   buildInputs = [
+    # rustls's crypto: nixpkgs' cargo setup hook sets `AWS_LC_SYS_USE_SYSTEM`, so aws-lc-sys links this one.
+    aws-lc
     # The keyring's Secret Service backend.
     dbus
     glib-networking
