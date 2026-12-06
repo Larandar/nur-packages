@@ -69,6 +69,13 @@ inputs {
 			branch canon
 		}
 	}
+	// Upstream tags no releases: `release/X.Y.Z` branches merge into `master`.
+	lumo-desktop {
+		git fetch-time=eval {
+			repository "https://github.com/ProtonLumo/lumo-desktop.git"
+			branch master
+		}
+	}
 	celld {
 		archive fetch-time=eval {
 			url "https://github.com/denoland/celld/archive/refs/tags/{{fresh_value}}.tar.gz"

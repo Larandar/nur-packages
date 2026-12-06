@@ -57,6 +57,7 @@ in {
 
   engram = pins.package "engram" ./pkgs/engram {};
   kasetto = pins.package "kasetto" ./pkgs/kasetto {};
+  lumo-desktop = pins.package "lumo-desktop" ./pkgs/lumo-desktop {};
   phrog = pins.package "phrog" ./pkgs/phrog {};
   neocursor = pins.package "neocursor" ./pkgs/neocursor {};
   snix = pins.package "snix" ./pkgs/snix {};
